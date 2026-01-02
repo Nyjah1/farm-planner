@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+*.egg-info/
+dist/
+build/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Streamlit
+.streamlit/
+!.streamlit/config.toml
+
+# Environment variables
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Logs
+*.log
+
+# Data files (optional - comment out if you want to track these)
+# data/*.json
+# data/*.csv
+# But keep structure:
+!data/.gitkeep
+
+# User data files (should not be tracked)
+data/auth_cookies.json
+data/favorites*.json
+data/farm.db
+data/*.db
+
+# Temporary files
+*.tmp
+*.bak
+IGNORE*
+
+*.db
+data/auth_cookies.json
+data/favorites.json
