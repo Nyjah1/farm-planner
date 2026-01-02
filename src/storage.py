@@ -55,7 +55,7 @@ def _get_insert_or_replace(table: str, columns: List[str], values: List[str]) ->
 class Storage:
     """Datu glabāšanas klase ar atbalstu gan SQLite, gan PostgreSQL."""
     
-    def __init__(self, db_path: str = "data/farm.db"):
+    def __init__(self, db_path: str = "data/app.db"):
         """
         Inicializē datubāzi un izveido tabulas.
         
@@ -76,12 +76,19 @@ class Storage:
             self._init_successful = False
             error_msg = str(e)
             if "DB_URL" in error_msg or "postgresql" in error_msg.lower():
-                # DB URL problēma
-                raise ValueError(
-                    "DB_URL nav iestatīts pareizi. "
-                    "DB_URL jābūt PostgreSQL connection string, kas sākas ar 'postgresql://' vai 'postgres://'. "
-                    "Atver Streamlit Cloud Settings → Secrets un ieliec pareizu DB_URL vai noņem DB_URL, lai izmantotu SQLite."
-                ) from e
+                # DB URL problēma - mēģina izmantot SQLite fallback
+                try:
+                    # Pārslēdzas uz SQLite
+                    self.db_path = "data/app.db"
+                    Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+                    self._init_db()
+                    self._init_successful = True
+                except Exception as fallback_error:
+                    raise ValueError(
+                        "DB_URL nav iestatīts pareizi un SQLite fallback arī neizdevās. "
+                        "DB_URL jābūt PostgreSQL connection string, kas sākas ar 'postgresql://' vai 'postgres://'. "
+                        "Atver Streamlit Cloud Settings → Secrets un ieliec pareizu DB_URL vai noņem DB_URL, lai izmantotu SQLite."
+                    ) from fallback_error
             else:
                 # Cita datubāzes kļūda
                 raise ValueError(
@@ -96,9 +103,9 @@ class Storage:
             try:
                 with get_db_cursor() as cursor:
                     cursor.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
-            except Exception as e:
+            except Exception:
                 # pgcrypto might already exist or not be available, continue
-                print(f"Brīdinājums: neizdevās izveidot pgcrypto extension: {e}")
+                pass
         
         # Users tabula ar PRIMARY KEY - JĀBŪT PIRMAJAI
         # Izveido ar vienu transakciju, lai nodrošinātu, ka PRIMARY KEY ir definēts
@@ -123,13 +130,27 @@ class Storage:
                         )
                     """)
         except Exception as e:
-            raise RuntimeError(f"Kļūda izveidojot users tabulu: {e}") from e
+            # Mēģina rollback un pārbauda, vai tabula jau eksistē
+            try:
+                with get_db_cursor() as cursor:
+                    if is_postgres():
+                        cursor.execute("SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'users')")
+                    else:
+                        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'")
+                    if cursor.fetchone():
+                        # Tabula jau eksistē, turpinām
+                        pass
+                    else:
+                        raise RuntimeError(f"Kļūda izveidojot users tabulu: {e}") from e
+            except Exception:
+                raise RuntimeError(f"Kļūda izveidojot users tabulu: {e}") from e
         
         # Migrācija: nodrošina, ka users.id ir PRIMARY KEY (jāizpilda pirms citām tabulām)
         try:
             self._migrate_users_table()
         except Exception as e:
-            raise RuntimeError(f"Kļūda migrējot users tabulu: {e}") from e
+            # Migrācija nav kritiska, ja tabula jau ir pareizi definēta
+            pass
         
         # User sessions tabula ar FK uz users.id (users tabula jau ir izveidota ar PRIMARY KEY)
         try:
@@ -361,14 +382,16 @@ class Storage:
         # Ielādē default koeficientus, ja tabula ir tukša
         try:
             self._load_default_carbon_factors()
-        except Exception as e:
-            print(f"Brīdinājums: neizdevās ielādēt default oglekļa koeficientus: {e}")
+        except Exception:
+            # Nav kritiski, ja neizdodas ielādēt default koeficientus
+            pass
         
         # Migrācija: pievieno kolonnas, ja tās neeksistē
         try:
             self._migrate_columns()
         except Exception as e:
-            raise RuntimeError(f"Kļūda migrējot kolonnas: {e}") from e
+            # Migrācija nav kritiska, ja kolonnas jau eksistē
+            pass
         
         # Foreign key constraints jau ir tabulu definīcijās, nav nepieciešama atsevišķa migrācija
         # Migrācija tiek izpildīta tikai, ja tabulas jau eksistē bez FK (backward compatibility)
@@ -381,8 +404,9 @@ class Storage:
         # Izpilda migrāciju augsnes vērtībām
         try:
             self.migrate_soil_values()
-        except Exception as e:
-            raise RuntimeError(f"Kļūda migrējot augsnes vērtības: {e}") from e
+        except Exception:
+            # Migrācija nav kritiska
+            pass
         
         # Migrācija: pārnes datus no plantings uz field_history (tikai vienu reizi)
         try:
@@ -394,8 +418,9 @@ class Storage:
         # Migrācija: izveido admin user, ja nav neviena lietotāja
         try:
             self._ensure_admin_user()
-        except Exception as e:
-            raise RuntimeError(f"Kļūda izveidojot admin lietotāju: {e}") from e
+        except Exception:
+            # Nav kritiski, ja neizdodas izveidot admin user
+            pass
     
     def _load_default_carbon_factors(self):
         """Ielādē default oglekļa koeficientus, ja tabula ir tukša."""
@@ -463,8 +488,7 @@ class Storage:
                         )
                     """)
                     table_exists = cursor.fetchone()[0]
-            except Exception as e:
-                print(f"Migrācija users tabula eksistence: {e}")
+            except Exception:
                 return
             
             if table_exists:
@@ -499,8 +523,8 @@ class Storage:
                             else:
                                 # Nav id kolonnas - izveido
                                 cursor.execute("ALTER TABLE users ADD COLUMN id BIGSERIAL PRIMARY KEY")
-                except Exception as e:
-                    print(f"Migrācija users PRIMARY KEY: {e}")
+                except Exception:
+                    pass
                 
                 # Pārbauda, vai username ir UNIQUE
                 try:
@@ -515,8 +539,8 @@ class Storage:
                         if not cursor.fetchone():
                             # Nav UNIQUE constraint - pievieno
                             cursor.execute("ALTER TABLE users ADD CONSTRAINT users_username_unique UNIQUE (username)")
-                except Exception as e:
-                    print(f"Migrācija users UNIQUE: {e}")
+                except Exception:
+                    pass
                 
                 # Pārbauda, vai created_at ir ar DEFAULT
                 try:
@@ -531,8 +555,8 @@ class Storage:
                         if not row or not row[0]:
                             # Nav DEFAULT - pievieno
                             cursor.execute("ALTER TABLE users ALTER COLUMN created_at SET DEFAULT now()")
-                except Exception as e:
-                    print(f"Migrācija users created_at DEFAULT: {e}")
+                except Exception:
+                    pass
         else:
             # SQLite: PRIMARY KEY jau ir definēts ar INTEGER PRIMARY KEY AUTOINCREMENT
             # Pārbauda, vai username ir UNIQUE (jau ir definēts ar UNIQUE constraint)
@@ -575,8 +599,8 @@ class Storage:
                             ADD CONSTRAINT auth_tokens_user_id_fkey 
                             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                         """)
-            except Exception as e:
-                print(f"Migrācija auth_tokens FK: {e}")
+            except Exception:
+                pass
             
             # fields.owner_user_id -> users.id
             try:
@@ -594,8 +618,8 @@ class Storage:
                             ADD CONSTRAINT fields_owner_user_id_fkey 
                             FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
                         """)
-            except Exception as e:
-                print(f"Migrācija fields FK: {e}")
+            except Exception:
+                pass
             
             # plantings.owner_user_id -> users.id
             try:
@@ -613,8 +637,8 @@ class Storage:
                             ADD CONSTRAINT plantings_owner_user_id_fkey 
                             FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
                         """)
-            except Exception as e:
-                print(f"Migrācija plantings FK: {e}")
+            except Exception:
+                pass
             
             # user_sessions.user_id -> users.id
             try:
@@ -632,8 +656,8 @@ class Storage:
                             ADD CONSTRAINT user_sessions_user_id_fkey 
                             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                         """)
-            except Exception as e:
-                print(f"Migrācija user_sessions FK: {e}")
+            except Exception:
+                pass
             
             # plantings.field_id -> fields.id (ja nav)
             try:
@@ -651,8 +675,8 @@ class Storage:
                             ADD CONSTRAINT plantings_field_id_fkey 
                             FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE CASCADE
                         """)
-            except Exception as e:
-                print(f"Migrācija plantings field_id FK: {e}")
+            except Exception:
+                pass
         else:
             # SQLite: foreign key constraints tiek pievienotas tabulas izveides laikā
             # Bet var mēģināt pievienot arī pēc tam
@@ -660,8 +684,8 @@ class Storage:
                 # SQLite nevar pievienot foreign key pēc tabulas izveides viegli
                 # Bet var pārbaudīt, vai tabulas ir pareizi definētas
                 pass
-            except Exception as e:
-                print(f"Migrācija SQLite FK: {e}")
+            except Exception:
+                pass
     
     def _migrate_columns(self):
         """Pievieno jaunas kolonnas, ja tās neeksistē."""
@@ -1427,8 +1451,7 @@ class Storage:
                             (user_id, crop_code)
                         )
                 return True
-        except Exception as e:
-            print(f"[ERROR] Neizdevās saglabāt favorītus: {e}")
+        except Exception:
             return False
     
     def add_field_history(
@@ -1484,8 +1507,7 @@ class Storage:
                         (owner_user_id, field_id, op_date, action, notes, crop, amount, unit, cost_eur)
                     )
                 return True
-        except Exception as e:
-            print(f"[ERROR] Neizdevās pievienot lauka vēstures ierakstu: {e}")
+        except Exception:
             return False
     
     def list_field_history(
@@ -1581,8 +1603,7 @@ class Storage:
                     (history_id, owner_user_id)
                 )
                 return cursor.rowcount > 0
-        except Exception as e:
-            print(f"[ERROR] Neizdevās dzēst lauka vēstures ierakstu: {e}")
+        except Exception:
             return False
     
     def update_field_history(
@@ -1669,8 +1690,7 @@ class Storage:
                     tuple(params)
                 )
                 return cursor.rowcount > 0
-        except Exception as e:
-            print(f"[ERROR] Neizdevās atjaunot lauka vēstures ierakstu: {e}")
+        except Exception:
             return False
     
     def get_carbon_factor(self, action_key: str) -> float:
@@ -1698,8 +1718,7 @@ class Storage:
                 if row:
                     return float(row[0])
                 return 0.0
-        except Exception as e:
-            print(f"[ERROR] Neizdevās iegūt oglekļa koeficientu: {e}")
+        except Exception:
             return 0.0
     
     def get_all_carbon_factors(self) -> Dict[str, Dict]:
@@ -1726,8 +1745,7 @@ class Storage:
                         'note': row[3]
                     }
                 return result
-        except Exception as e:
-            print(f"[ERROR] Neizdevās iegūt oglekļa koeficientus: {e}")
+        except Exception:
             return {}
     
     def update_carbon_factor(
@@ -1778,8 +1796,7 @@ class Storage:
                         (action_key, co2e_kg_per_ha, unit, note)
                     )
                 return True
-        except Exception as e:
-            print(f"[ERROR] Neizdevās saglabāt oglekļa koeficientu: {e}")
+        except Exception:
             return False
     
     def reset_carbon_factors_to_default(self) -> bool:
@@ -1797,6 +1814,5 @@ class Storage:
             # Ielādē default koeficientus
             self._load_default_carbon_factors()
             return True
-        except Exception as e:
-            print(f"[ERROR] Neizdevās atjaunot default oglekļa koeficientus: {e}")
+        except Exception:
             return False

@@ -295,3 +295,4 @@ Projektu var izvietot uz Streamlit Cloud.
 - PostgreSQL datubāze tiek automātiski izmantota, ja `DATABASE_URL` ir iestatīts
 - Lokāli var izmantot SQLite vai arī lokālu PostgreSQL, iestatot `DATABASE_URL` vides mainīgo
 
+# farm-planner

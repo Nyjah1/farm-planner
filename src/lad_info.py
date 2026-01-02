@@ -48,33 +48,13 @@ def fetch_block_info(block_code: str, debug: bool = False) -> Optional[Dict]:
                 # Izsauc API
                 response = requests.get(url, params=params, timeout=10)
                 
-                # Debug izvade
-                if debug:
-                    print(f"[DEBUG] Request URL: {full_url}")
-                    print(f"[DEBUG] Status Code: {response.status_code}")
-                
                 response.raise_for_status()
                 
                 # Mēģina parsēt kā JSON
                 try:
                     data = response.json()
-                    
-                    # Debug izvade JSON
-                    if debug:
-                        print(f"[DEBUG] Response is JSON")
-                        if isinstance(data, dict):
-                            print(f"[DEBUG] JSON keys: {list(data.keys())}")
-                            if "features" in data and len(data["features"]) > 0:
-                                feature = data["features"][0]
-                                if "attributes" in feature:
-                                    attrs = feature["attributes"]
-                                    print(f"[DEBUG] Attributes field names: {list(attrs.keys())}")
                 except ValueError:
                     # Nav JSON
-                    if debug:
-                        text_preview = response.text[:500]
-                        print(f"[DEBUG] Response is NOT JSON (first 500 chars):")
-                        print(text_preview)
                     continue
                 
                 # Pārbauda, vai ir features

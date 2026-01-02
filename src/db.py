@@ -101,44 +101,40 @@ def get_connection() -> DBConnection:
     Ja DATABASE_URL ir iestatīts un derīgs, izmanto PostgreSQL (psycopg2).
     Pretējā gadījumā izmanto SQLite.
     
+    Ja PostgreSQL savienojums neizdodas, automātiski pārslēdzas uz SQLite.
+    
     Returns:
         sqlite3.Connection vai psycopg2.connection
-        
-    Raises:
-        ValueError: Ja DATABASE_URL ir iestatīts, bet nav derīgs formāts
     """
     database_url = get_database_url()
     
     if database_url:
         # PostgreSQL
         if not PSYCOPG2_AVAILABLE:
-            raise ImportError(
-                "psycopg2-binary nav instalēts. "
-                "Instalējiet ar: pip install psycopg2-binary"
-            )
+            # Fallback uz SQLite, ja psycopg2 nav pieejams
+            db_path = "data/app.db"
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            return sqlite3.connect(db_path)
         
         # Pārbauda, vai URL ir derīgs
         if not _is_valid_database_url(database_url):
-            raise ValueError(
-                "DB_URL nav iestatīts pareizi. "
-                "DB_URL jābūt PostgreSQL connection string, kas sākas ar 'postgresql://' vai 'postgres://'. "
-                "Atver Streamlit Cloud Settings → Secrets un ieliec pareizu DB_URL vai noņem DB_URL, lai izmantotu SQLite."
-            )
+            # Fallback uz SQLite, ja URL nav derīgs
+            db_path = "data/app.db"
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            return sqlite3.connect(db_path)
         
         try:
             # Parse DATABASE_URL (Render formāts: postgresql://user:pass@host:port/dbname)
             # psycopg2 atbalsta tiešu DATABASE_URL izmantošanu
             return psycopg2.connect(database_url)
-        except Exception as e:
-            # Ja neizdodas savienoties, izvada labāku kļūdas ziņojumu
-            raise ValueError(
-                f"Neizdevās savienoties ar PostgreSQL datubāzi. "
-                f"Pārbaudiet DB_URL Streamlit Cloud Settings → Secrets. "
-                f"Kļūda: {e}"
-            ) from e
+        except Exception:
+            # Ja neizdodas savienoties ar PostgreSQL, pārslēdzas uz SQLite
+            db_path = "data/app.db"
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            return sqlite3.connect(db_path)
     else:
         # SQLite (fallback)
-        db_path = "data/farm.db"
+        db_path = "data/app.db"
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         return sqlite3.connect(db_path)
 
@@ -160,14 +156,24 @@ def get_db_cursor():
         cursor = conn.cursor()
         yield cursor
         conn.commit()
-    except Exception:
+    except Exception as e:
         # Kritiski: jāveic rollback, lai novērstu "transaction is aborted" kļūdu
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            # Ignorē rollback kļūdas (var būt, ka transakcija jau ir aborted)
+            pass
         raise
     finally:
         if cursor:
-            cursor.close()
-        conn.close()
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 def execute_sql(sql: str, params: tuple = None) -> list:

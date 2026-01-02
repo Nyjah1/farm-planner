@@ -38,33 +38,39 @@ st.set_page_config(
     layout="wide"
 )
 
-# Storage inicializācija - jānotiek pirms jebkāda UI renderēšanas
-try:
+# Lazy initialization funkcija - Storage() netiek izsaukts import laikā
+def get_storage() -> Storage:
+    """
+    Atgriež Storage instance ar lazy initialization.
+    Inicializē tikai pirmo reizi, kad tiek izsaukts.
+    """
     if "storage" not in st.session_state:
-        st.session_state.storage = Storage()
-except Exception as e:
-    st.error("**DB nav pieslēgts vai DB_URL ir nepareizs**")
-    st.markdown("""
-    **Problēma:** Neizdevās inicializēt datubāzi.
+        try:
+            st.session_state.storage = Storage()
+            st.session_state.db_initialized = True
+        except Exception as e:
+            st.session_state.db_initialized = False
+            st.error("**DB nav pieslēgts vai DB_URL ir nepareizs**")
+            st.markdown("""
+            **Problēma:** Neizdevās inicializēt datubāzi.
+            
+            **Risinājums:**
+            1. Atver Streamlit Cloud Settings → Secrets
+            2. Pārbaudiet vai DB_URL ir iestatīts pareizi
+            3. DB_URL jābūt PostgreSQL connection string, kas sākas ar `postgresql://` vai `postgres://`
+            4. Ja DB_URL nav nepieciešams, noņemiet to, lai izmantotu SQLite
+            
+            **Piemērs pareiza DB_URL:**
+            ```
+            postgresql://user:password@host:port/database
+            ```
+            """)
+            st.code(str(e))
+            # Neaptur aplikāciju - ļauj lietotājam redzēt kļūdu, bet aplikācija turpina ielādēties
+            # Atgriež None vai izmet kļūdu, lai aplikācija varētu turpināt
+            raise
     
-    **Risinājums:**
-    1. Atver Streamlit Cloud Settings → Secrets
-    2. Pārbaudiet vai DB_URL ir iestatīts pareizi
-    3. DB_URL jābūt PostgreSQL connection string, kas sākas ar `postgresql://` vai `postgres://`
-    4. Ja DB_URL nav nepieciešams, noņemiet to, lai izmantotu SQLite
-    
-    **Piemērs pareiza DB_URL:**
-    ```
-    postgresql://user:password@host:port/database
-    ```
-    """)
-    st.code(str(e))
-    st.stop()
-
-# Inicializācijas pārbaude (tikai servera logā)
-if 'debug_shown' not in st.session_state:
-    st.session_state.debug_shown = True
-    print("Aplikācija sākas...")
+    return st.session_state.storage
 
 
 def _show_price_source_info():
@@ -281,11 +287,10 @@ def load_demo_data():
         st.error("Nav ielogojies")
         return
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     user_id = st.session_state["user"]
     fields = storage.list_fields(user_id)
     plantings = storage.list_plantings(user_id)
@@ -357,11 +362,12 @@ def clear_all_data():
             st.error("Nav ielogojies")
             return False
         
-        if 'storage' not in st.session_state:
-            st.error("Sistēma nav inicializēta")
+        try:
+            storage = get_storage()
+        except Exception:
             return False
         
-        storage = st.session_state.storage
+        storage = get_storage()
         user_id = st.session_state["user"]
         if storage.clear_user_data(user_id):
             st.success("Visi dati veiksmīgi izdzēsti!")
@@ -528,11 +534,10 @@ def show_dashboard_section():
     st.title("Dashboard")
     st.caption("Sistēmas pārskats")
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Iegūst datus
     user_id = st.session_state["user"]
@@ -656,11 +661,10 @@ def show_fields_section():
     """Sadaļa: Lauki."""
     st.title("Lauki")
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Forma pievienot lauku
     with st.form("add_field_form", clear_on_submit=True):
@@ -892,11 +896,10 @@ def show_history_section():
     """Sadaļa: Lauka vēsture."""
     st.title("Lauka vēsture")
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta. Lūdzu, atsvaidziniet lapu.")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Iegūst laukus dropdown
     user_id = st.session_state["user"]
@@ -1151,11 +1154,10 @@ def show_carbon_factors_section():
     st.title("Oglekļa koeficienti")
     st.caption("Negatīvs skaitlis = piesaiste, pozitīvs = emisijas")
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Iegūst visus koeficientus
     factors = storage.get_all_carbon_factors()
@@ -1226,11 +1228,10 @@ def show_catalog_section():
     """Sadaļa: Kultūru katalogs."""
     st.title("Kultūru katalogs")
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Ielādē kultūru katalogu
     try:
@@ -1642,7 +1643,10 @@ def compute_reco():
     include_cover_crops = st.session_state.get("include_cover_crops_checkbox", False)
     
     # Iegūst favorītus
-    storage = st.session_state.storage
+    try:
+        storage = get_storage()
+    except Exception:
+        return []
     user_id = st.session_state["user"]
     favorites = storage.get_favorites(user_id)
     favorites_set = set(favorites) if favorites else set()
@@ -2000,11 +2004,10 @@ def show_recommendations_section():
     """Sadaļa: Ieteikumi."""
     st.title("Ieteikumi")
     
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Iegūst laukus
     user_id = st.session_state["user"]
@@ -2870,11 +2873,10 @@ def show_login():
     st.markdown("Lūdzu, pieslēdzieties vai reģistrējieties, lai turpinātu.")
     
     # Pārbauda, vai storage ir pieejams
-    if 'storage' not in st.session_state:
-        st.error("Sistēma nav inicializēta. Lūdzu, atsvaidziniet lapu.")
+    try:
+        storage = get_storage()
+    except Exception:
         return
-    
-    storage = st.session_state.storage
     
     # Cilnes
     tab1, tab2 = st.tabs(["Pieslēgties", "Reģistrēties"])
@@ -2925,12 +2927,12 @@ def show_login():
 def main():
     """Galvenā funkcija."""
     try:
-        # Storage jau ir inicializēts faila augšā, bet pārbaudām, vai tas eksistē
-        if 'storage' not in st.session_state:
-            st.error("Sistēma nav inicializēta. Lūdzu, atsvaidziniet lapu.")
+        # Lazy initialization - Storage tiek inicializēts tikai, kad nepieciešams
+        try:
+            storage = get_storage()
+        except Exception:
+            # Ja Storage neizdodas inicializēt, aplikācija jau ir parādījusi kļūdu get_storage()
             return
-        
-        storage = st.session_state.storage
         
         # Pārbauda, vai lietotājs ir ielogots (izmantojot require_login)
         current_user = require_login(storage)
